@@ -5,7 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -46,10 +48,15 @@ class FloatingBubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        apiKeyStore = ApiKeyStore(this)
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        startForegroundNotification()
-        showBubble()
+        try {
+            apiKeyStore = ApiKeyStore(this)
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            startForegroundNotification()
+            showBubble()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            stopSelf()
+        }
     }
 
     private fun startForegroundNotification() {
@@ -66,8 +73,9 @@ class FloatingBubbleService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Groq Floating AI")
-            .setContentText("Jendela mengambang siap digunakan")
+            .setContentText("Bubble AI aktif di layar")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setOngoing(true)
             .build()
 
         startForeground(1, notification)
@@ -76,22 +84,28 @@ class FloatingBubbleService : Service() {
     private fun showBubble() {
         if (bubbleView != null) return
 
-        val bubbleButton = Button(this).apply {
+        val sizePx = (56 * resources.displayMetrics.density).toInt()
+        val bubble = TextView(this).apply {
             text = "AI"
-            setBackgroundColor(0xFF2563EB.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#2563EB"))
+            }
         }
 
         val params = WindowManager.LayoutParams(
-            140,
-            140,
+            sizePx,
+            sizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 300
+            x = 30
+            y = 350
         }
 
         var initialX = 0
@@ -100,7 +114,7 @@ class FloatingBubbleService : Service() {
         var initialTouchY = 0f
         var isMove = false
 
-        bubbleButton.setOnTouchListener { _, event ->
+        bubble.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initialX = params.x
@@ -113,11 +127,11 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - initialTouchX).toInt()
                     val dy = (event.rawY - initialTouchY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (abs(dx) > 12 || abs(dy) > 12) {
                         isMove = true
                         params.x = initialX + dx
                         params.y = initialY + dy
-                        windowManager.updateViewLayout(bubbleButton, params)
+                        windowManager.updateViewLayout(bubble, params)
                     }
                     true
                 }
@@ -131,7 +145,7 @@ class FloatingBubbleService : Service() {
             }
         }
 
-        bubbleView = bubbleButton
+        bubbleView = bubble
         windowManager.addView(bubbleView, params)
     }
 
@@ -141,8 +155,7 @@ class FloatingBubbleService : Service() {
             return
         }
 
-        val inflater = LayoutInflater.from(this)
-        val view = inflater.inflate(R.layout.layout_floating_menu, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_menu, null)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
