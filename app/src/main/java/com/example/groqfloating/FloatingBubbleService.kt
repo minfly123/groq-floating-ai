@@ -5,11 +5,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -182,7 +182,6 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_UP -> {
                     if (!isMove) {
                         if (menuView != null && isMenuHiddenInPlace) {
-                            // Munculkan kembali menu tepat di posisi semula
                             ensureMenuVisibleAtSameSpot()
                         } else {
                             toggleFloatingMenu()
@@ -226,7 +225,6 @@ class FloatingBubbleService : Service() {
         val btnCloseMenu = view.findViewById<Button>(R.id.btnCloseMenu)
 
         btnCropAsk.setOnClickListener {
-            // Sembunyikan sementara menu agar tidak menutupi layar saat di-screenshot
             hideMenuInPlace()
             mainHandler.postDelayed({
                 val cropIntent = Intent(this, ScreenCropActivity::class.java).apply {
@@ -258,7 +256,6 @@ class FloatingBubbleService : Service() {
         val currentView = menuView ?: return
         val params = menuParams ?: return
         isMenuHiddenInPlace = true
-        // Tetap berada di koordinat x, y yang sama, tapi tidak terlihat & tidak menghalangi sentuhan
         params.alpha = 0f
         params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         windowManager.updateViewLayout(currentView, params)
