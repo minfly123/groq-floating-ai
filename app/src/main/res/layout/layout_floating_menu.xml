@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="300dp"
+    android:layout_height="wrap_content"
+    android:background="#EE18181B"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Menu AI Groq"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <Button
+        android:id="@+id/btnAutoSolve"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="Jawab Otomatis Soal (Teks/Prompt)" />
+
+    <Button
+        android:id="@+id/btnSearchGoogle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="Cari Jawaban di Google" />
+
+    <EditText
+        android:id="@+id/etFloatingPrompt"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="#27272A"
+        android:hint="Ketik soal atau kata kunci di sini..."
+        android:padding="10dp"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#A1A1AA" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="160dp"
+        android:layout_marginTop="10dp"
+        android:background="#27272A"
+        android:padding="10dp">
+
+        <TextView
+            android:id="@+id/tvFloatingResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Hasil jawaban AI akan muncul di sini."
+            android:textColor="#E4E4E7"
+            android:textSize="13sp" />
+    </ScrollView>
+
+    <Button
+        android:id="@+id/btnCloseMenu"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="Tutup Menu" />
+
+</LinearLayout>
