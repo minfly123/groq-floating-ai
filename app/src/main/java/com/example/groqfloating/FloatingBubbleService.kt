@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -13,14 +14,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Base64
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -33,14 +37,26 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import kotlin.math.abs
 
 class FloatingBubbleService : Service() {
 
+    companion object {
+        const val ACTION_ANALYZE_IMAGE = "com.example.groqfloating.ACTION_ANALYZE_IMAGE"
+        private const val MODEL_VISION = "qwen/qwen3.8-27b"
+        private const val MODEL_FALLBACK = "openai/gpt-oss-120b"
+    }
+
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var menuView: View? = null
+    private var menuParams: WindowManager.LayoutParams? = null
+    private var isMenuHiddenInPlace = false
+
+    private var googlePopupView: View? = null
     private lateinit var apiKeyStore: ApiKeyStore
     private val httpClient = OkHttpClient()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -54,20 +70,35 @@ class FloatingBubbleService : Service() {
             windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
             startForegroundNotification()
             showBubble()
-            mainHandler.post {
-                Toast.makeText(this, "Bubble AI terpasang!", Toast.LENGTH_SHORT).show()
-            }
         } catch (e: Exception) {
             e.printStackTrace()
             mainHandler.post {
-                Toast.makeText(
-                    this,
-                    "Error bubble: ${e.javaClass.simpleName} - ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, "Error service: ${e.message}", Toast.LENGTH_LONG).show()
             }
             stopSelf()
         }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_ANALYZE_IMAGE) {
+            val imagePath = intent.getStringExtra(ScreenCropActivity.EXTRA_CROPPED_PATH)
+            if (!imagePath.isNullOrEmpty()) {
+                ensureMenuVisibleAtSameSpot()
+                val tvResult = menuView?.findViewById<TextView>(R.id.tvFloatingResult)
+                val apiKey = apiKeyStore.getApiKey()
+                if (apiKey.isNullOrEmpty()) {
+                    tvResult?.text = "API Key Groq belum diisi di aplikasi utama."
+                } else {
+                    tvResult?.text = "Membaca area soal dan memproses jawaban..."
+                    analyzeCroppedImage(apiKey, imagePath) { answer ->
+                        mainHandler.post {
+                            tvResult?.text = answer
+                        }
+                    }
+                }
+            }
+        }
+        return START_STICKY
     }
 
     private fun startForegroundNotification() {
@@ -84,7 +115,7 @@ class FloatingBubbleService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, channelId)
             .setContentTitle("Groq Floating AI")
-            .setContentText("Bubble AI aktif di layar")
+            .setContentText("Bubble AI siap digunakan")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setOngoing(true)
             .build()
@@ -96,7 +127,7 @@ class FloatingBubbleService : Service() {
         if (bubbleView != null) return
 
         val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
-        val sizePx = (60 * resources.displayMetrics.density).toInt()
+        val sizePx = (58 * resources.displayMetrics.density).toInt()
 
         val bubble = TextView(themedContext).apply {
             text = "AI"
@@ -117,8 +148,8 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 400
+            x = 30
+            y = 380
         }
 
         var initialX = 0
@@ -150,7 +181,12 @@ class FloatingBubbleService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!isMove) {
-                        toggleFloatingMenu()
+                        if (menuView != null && isMenuHiddenInPlace) {
+                            // Munculkan kembali menu tepat di posisi semula
+                            ensureMenuVisibleAtSameSpot()
+                        } else {
+                            toggleFloatingMenu()
+                        }
                     }
                     true
                 }
@@ -171,8 +207,129 @@ class FloatingBubbleService : Service() {
         val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
         val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_menu, null)
 
-        val params = WindowManager.LayoutParams(
+        val params = menuParams ?: WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            x = 0
+            y = 0
+        }
+        menuParams = params
+
+        val btnCropAsk = view.findViewById<Button>(R.id.btnCropAsk)
+        val btnFloatingGoogle = view.findViewById<Button>(R.id.btnFloatingGoogle)
+        val btnHideMenu = view.findViewById<Button>(R.id.btnHideMenu)
+        val btnCloseMenu = view.findViewById<Button>(R.id.btnCloseMenu)
+
+        btnCropAsk.setOnClickListener {
+            // Sembunyikan sementara menu agar tidak menutupi layar saat di-screenshot
+            hideMenuInPlace()
+            mainHandler.postDelayed({
+                val cropIntent = Intent(this, ScreenCropActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(cropIntent)
+            }, 200)
+        }
+
+        btnFloatingGoogle.setOnClickListener {
+            openFloatingGooglePopup("https://www.google.com")
+        }
+
+        btnHideMenu.setOnClickListener {
+            hideMenuInPlace()
+            Toast.makeText(this, "Menu disembunyikan di tempat (klik bubble AI untuk memunculkan lagi)", Toast.LENGTH_SHORT).show()
+        }
+
+        btnCloseMenu.setOnClickListener {
+            removeMenu()
+        }
+
+        isMenuHiddenInPlace = false
+        menuView = view
+        windowManager.addView(menuView, params)
+    }
+
+    private fun hideMenuInPlace() {
+        val currentView = menuView ?: return
+        val params = menuParams ?: return
+        isMenuHiddenInPlace = true
+        // Tetap berada di koordinat x, y yang sama, tapi tidak terlihat & tidak menghalangi sentuhan
+        params.alpha = 0f
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        windowManager.updateViewLayout(currentView, params)
+    }
+
+    private fun ensureMenuVisibleAtSameSpot() {
+        if (menuView == null) {
+            toggleFloatingMenu()
+            return
+        }
+        val currentView = menuView ?: return
+        val params = menuParams ?: return
+        isMenuHiddenInPlace = false
+        params.alpha = 1f
+        params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        windowManager.updateViewLayout(currentView, params)
+    }
+
+    private fun openFloatingGooglePopup(initialUrl: String) {
+        removeGooglePopup()
+
+        val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+        val density = resources.displayMetrics.density
+
+        val container = LinearLayout(themedContext).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#18181B"))
+            val pad = (10 * density).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+
+        val header = LinearLayout(themedContext).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        val title = TextView(themedContext).apply {
+            text = "Google Floating"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val btnClosePopup = Button(themedContext).apply {
+            text = "Tutup"
+            textSize = 11f
+            setOnClickListener { removeGooglePopup() }
+        }
+
+        header.addView(title)
+        header.addView(btnClosePopup)
+
+        val webView = WebView(themedContext).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    return false
+                }
+            }
+            loadUrl(initialUrl)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (340 * density).toInt()
+            )
+        }
+
+        container.addView(header)
+        container.addView(webView)
+
+        val popupParams = WindowManager.LayoutParams(
+            (340 * density).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -181,70 +338,112 @@ class FloatingBubbleService : Service() {
             gravity = Gravity.CENTER
         }
 
-        val etPrompt = view.findViewById<EditText>(R.id.etFloatingPrompt)
-        val tvResult = view.findViewById<TextView>(R.id.tvFloatingResult)
-        val btnAutoSolve = view.findViewById<Button>(R.id.btnAutoSolve)
-        val btnSearchGoogle = view.findViewById<Button>(R.id.btnSearchGoogle)
-        val btnClose = view.findViewById<Button>(R.id.btnCloseMenu)
-
-        btnAutoSolve.setOnClickListener {
-            val question = etPrompt.text.toString().trim()
-            if (question.isEmpty()) {
-                Toast.makeText(this, "Tulis soalnya dulu ya", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val apiKey = apiKeyStore.getApiKey()
-            if (apiKey.isNullOrEmpty()) {
-                tvResult.text = "API Key Groq belum diisi. Buka aplikasi utama lalu simpan API Key dulu."
-                return@setOnClickListener
-            }
-            tvResult.text = "Memproses jawaban dari Groq..."
-            askGroq(apiKey, question) { answer ->
-                mainHandler.post {
-                    tvResult.text = answer
-                }
-            }
-        }
-
-        btnSearchGoogle.setOnClickListener {
-            val query = etPrompt.text.toString().trim()
-            if (query.isEmpty()) {
-                Toast.makeText(this, "Tulis kata kunci atau soal untuk dicari", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            val url = "https://www.google.com/search?q=${Uri.encode(query)}"
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        }
-
-        btnClose.setOnClickListener {
-            removeMenu()
-        }
-
-        menuView = view
-        windowManager.addView(menuView, params)
+        googlePopupView = container
+        windowManager.addView(googlePopupView, popupParams)
     }
 
-    private fun askGroq(apiKey: String, question: String, onResult: (String) -> Unit) {
+    private fun analyzeCroppedImage(
+        apiKey: String,
+        imagePath: String,
+        onResult: (String) -> Unit
+    ) {
+        val file = File(imagePath)
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath)
+        if (bitmap == null) {
+            onResult("Gagal memuat gambar hasil crop.")
+            return
+        }
+
+        val baos = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos)
+        bitmap.recycle()
+        file.delete()
+
+        val base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+        val dataUrl = "data:image/jpeg;base64,$base64Image"
+
+        sendGroqVisionRequest(apiKey, dataUrl, MODEL_VISION) { firstResult ->
+            if (firstResult.startsWith("Error API")) {
+                sendGroqTextFallback(apiKey, MODEL_FALLBACK, onResult)
+            } else {
+                onResult(firstResult)
+            }
+        }
+    }
+
+    private fun sendGroqVisionRequest(
+        apiKey: String,
+        dataUrl: String,
+        modelId: String,
+        onResult: (String) -> Unit
+    ) {
+        val systemPrompt =
+            "Kamu adalah asisten jawab soal. JANGAN pernah menulis ulang atau menyalin soalnya. " +
+                "Langsung berikan jawaban akhir dan penjelasan singkat saja dalam bahasa Indonesia."
+
+        val userContent = JSONArray().apply {
+            put(JSONObject().apply {
+                put("type", "text")
+                put("text", "Jawab soal pada gambar ini secara langsung dan ringkas tanpa menulis ulang soalnya.")
+            })
+            put(JSONObject().apply {
+                put("type", "image_url")
+                put("image_url", JSONObject().apply {
+                    put("url", dataUrl)
+                })
+            })
+        }
+
         val messages = JSONArray().apply {
             put(JSONObject().apply {
                 put("role", "system")
-                put("content", "Kamu adalah asisten belajar yang menjawab soal secara tepat, jelas, dan ringkas dalam bahasa Indonesia.")
+                put("content", systemPrompt)
             })
             put(JSONObject().apply {
                 put("role", "user")
-                put("content", question)
+                put("content", userContent)
             })
         }
 
         val bodyJson = JSONObject().apply {
-            put("model", "llama-3.3-70b-versatile")
+            put("model", modelId)
             put("messages", messages)
             put("temperature", 0.2)
         }
 
+        executeGroqPost(apiKey, bodyJson, onResult)
+    }
+
+    private fun sendGroqTextFallback(
+        apiKey: String,
+        modelId: String,
+        onResult: (String) -> Unit
+    ) {
+        val messages = JSONArray().apply {
+            put(JSONObject().apply {
+                put("role", "system")
+                put("content", "Jawab ringkas tanpa mengulang soal.")
+            })
+            put(JSONObject().apply {
+                put("role", "user")
+                put("content", "Model gambar sedang tidak tersedia atau kena limit. Beri tahu pengguna bahwa soal gambar belum bisa diproses saat ini.")
+            })
+        }
+
+        val bodyJson = JSONObject().apply {
+            put("model", modelId)
+            put("messages", messages)
+            put("temperature", 0.2)
+        }
+
+        executeGroqPost(apiKey, bodyJson, onResult)
+    }
+
+    private fun executeGroqPost(
+        apiKey: String,
+        bodyJson: JSONObject,
+        onResult: (String) -> Unit
+    ) {
         val requestBody = bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
 
         val request = Request.Builder()
@@ -281,14 +480,23 @@ class FloatingBubbleService : Service() {
         })
     }
 
+    private fun removeGooglePopup() {
+        googlePopupView?.let {
+            windowManager.removeView(it)
+            googlePopupView = null
+        }
+    }
+
     private fun removeMenu() {
         menuView?.let {
             windowManager.removeView(it)
             menuView = null
+            isMenuHiddenInPlace = false
         }
     }
 
     override fun onDestroy() {
+        removeGooglePopup()
         removeMenu()
         bubbleView?.let {
             windowManager.removeView(it)
