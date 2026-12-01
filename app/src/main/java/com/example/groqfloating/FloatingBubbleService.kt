@@ -175,7 +175,7 @@ class FloatingBubbleService : Service() {
                         isMove = true
                         params.x = initialX + dx
                         params.y = initialY + dy
-                        windowManager.updateViewLayout(bubble, params)
+                        safeUpdateViewLayout(bubble, params)
                     }
                     true
                 }
@@ -240,7 +240,11 @@ class FloatingBubbleService : Service() {
 
         btnHideMenu.setOnClickListener {
             hideMenuInPlace()
-            Toast.makeText(this, "Menu disembunyikan di tempat (klik bubble AI untuk memunculkan lagi)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                "Menu disembunyikan di tempat (klik bubble AI untuk memunculkan lagi)",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnCloseMenu.setOnClickListener {
@@ -257,8 +261,10 @@ class FloatingBubbleService : Service() {
         val params = menuParams ?: return
         isMenuHiddenInPlace = true
         params.alpha = 0f
-        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        windowManager.updateViewLayout(currentView, params)
+        params.flags = params.flags or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        safeUpdateViewLayout(currentView, params)
     }
 
     private fun ensureMenuVisibleAtSameSpot() {
@@ -271,7 +277,7 @@ class FloatingBubbleService : Service() {
         isMenuHiddenInPlace = false
         params.alpha = 1f
         params.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        windowManager.updateViewLayout(currentView, params)
+        safeUpdateViewLayout(currentView, params)
     }
 
     private fun openFloatingGooglePopup(initialUrl: String) {
@@ -352,8 +358,10 @@ class FloatingBubbleService : Service() {
         }
 
         val baos = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos)
-        bitmap.recycle()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 78, baos)
+        if (!bitmap.isRecycled) {
+            bitmap.recycle()
+        }
         file.delete()
 
         val base64Image = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
@@ -477,28 +485,42 @@ class FloatingBubbleService : Service() {
         })
     }
 
-    private fun removeGooglePopup() {
-        googlePopupView?.let {
-            windowManager.removeView(it)
-            googlePopupView = null
+    private fun safeRemoveView(view: View?) {
+        if (view == null) return
+        try {
+            if (view.isAttachedToWindow) {
+                windowManager.removeView(view)
+            }
+        } catch (_: Exception) {
         }
     }
 
-    private fun removeMenu() {
-        menuView?.let {
-            windowManager.removeView(it)
-            menuView = null
-            isMenuHiddenInPlace = false
+    private fun safeUpdateViewLayout(view: View?, params: WindowManager.LayoutParams?) {
+        if (view == null || params == null) return
+        try {
+            if (view.isAttachedToWindow) {
+                windowManager.updateViewLayout(view, params)
+            }
+        } catch (_: Exception) {
         }
+    }
+
+    private fun removeGooglePopup() {
+        safeRemoveView(googlePopupView)
+        googlePopupView = null
+    }
+
+    private fun removeMenu() {
+        safeRemoveView(menuView)
+        menuView = null
+        isMenuHiddenInPlace = false
     }
 
     override fun onDestroy() {
         removeGooglePopup()
         removeMenu()
-        bubbleView?.let {
-            windowManager.removeView(it)
-            bubbleView = null
-        }
+        safeRemoveView(bubbleView)
+        bubbleView = null
         super.onDestroy()
     }
 }
