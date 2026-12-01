@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -53,8 +54,18 @@ class FloatingBubbleService : Service() {
             windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
             startForegroundNotification()
             showBubble()
+            mainHandler.post {
+                Toast.makeText(this, "Bubble AI terpasang!", Toast.LENGTH_SHORT).show()
+            }
         } catch (e: Exception) {
             e.printStackTrace()
+            mainHandler.post {
+                Toast.makeText(
+                    this,
+                    "Error bubble: ${e.javaClass.simpleName} - ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             stopSelf()
         }
     }
@@ -84,11 +95,13 @@ class FloatingBubbleService : Service() {
     private fun showBubble() {
         if (bubbleView != null) return
 
-        val sizePx = (56 * resources.displayMetrics.density).toInt()
-        val bubble = TextView(this).apply {
+        val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+        val sizePx = (60 * resources.displayMetrics.density).toInt()
+
+        val bubble = TextView(themedContext).apply {
             text = "AI"
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = 16f
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
@@ -104,8 +117,8 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 30
-            y = 350
+            x = 40
+            y = 400
         }
 
         var initialX = 0
@@ -155,7 +168,8 @@ class FloatingBubbleService : Service() {
             return
         }
 
-        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_menu, null)
+        val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+        val view = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_menu, null)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
